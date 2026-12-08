@@ -1,4 +1,5 @@
 require "fileutils"
+require "open3"
 
 default_platform(:android)
 
@@ -20,17 +21,37 @@ platform :android do
       source_dir = File.join(project_root, "build", "app", "outputs", "flutter-apk")
     end
 
+    output_dir = File.join(project_root, "out", "staging")
+    FileUtils.rm_r(output_dir) if Dir.exist?(output_dir)
+    expected_id = "dev.counter.demo.staging"
     targets = %w[arm64-v8a x86_64]
-    candidates = Dir.glob("app-*-staging-release.apk", base: source_dir).sort
-    UI.user_error!("No staging APKs found in #{source_dir}") if candidates.empty?
 
-    # The old handoff was written for a directory containing just one APK.
-    selected_apk = File.join(source_dir, candidates.first)
-    targets.each do |target|
-      destination = File.join(project_root, "out", "staging", target, "staging.apk")
-      FileUtils.mkdir_p(File.dirname(destination))
-      FileUtils.cp(selected_apk, destination)
-      UI.success("Prepared #{target}: #{File.basename(selected_apk)} -> out/staging/#{target}/staging.apk")
-    end
+    verified_apks = targets.to_h do |target|
+        apk = File.join(source_dir, "app-#{target}-staging-release.apk")
+        UI.user_error!("Missing Apk FOR #{target}: #{apk}") unless File.file?(apk)
+
+        metadata, error, status = Open3.capture3("aapt", "dump", "badging" , apk)
+        UI.user_error!("Could not inspect  #{File.basename(apk)}: #{error}") unless status.success?
+
+        package_line = metadata.lines.find {|line| line.start_with?("package: name=")}
+        native_line = metadata.lines.find {|line| line.start_with?("native-code:")}
+        package_id = package_line.to_s.split("'")[1]
+        actual_abis = native_line.to_s.delete_prefix("native-code:").delete("'").split
+
+        unless package_id == expected_id && actual_abis == [target]
+            mismatch = "expected #{expected_id} / #{target}, found #{package_id.inspect} / #{actual_abis.inspect}"
+            UI.user_error!("#{File.basename(apk)}: #{mismatch}")
+        end
+
+        UI.message("Verified #{File.basename(apk)}: #{package_id} / #{target}")
+        [target, apk]
+      end
+
+      verified_apks.each do |target, apk|
+          destination = File.join(output_dir, target, "staging.apk")
+          FileUtils.mkdir_p(File.dirname(destination))
+          FileUtils.cp(apk, destination)
+          UI.success("Prepared out/staging/#{target}/staging.apk")
+      end
   end
 end
