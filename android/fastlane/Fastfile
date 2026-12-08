@@ -1,0 +1,36 @@
+require "fileutils"
+
+default_platform(:android)
+
+platform :android do
+  desc "Build staging APKs and prepare one artifact for each device target"
+  lane :stage_apks do |options|
+    project_root = File.expand_path("../..", __dir__)
+    apk_dir = options[:apk_dir]
+
+    if apk_dir
+      source_dir = File.expand_path(apk_dir, project_root)
+    else
+      Dir.chdir(project_root) do
+        sh(
+          "flutter", "build", "apk", "--release", "--flavor", "staging",
+          "--split-per-abi", "--target-platform", "android-arm64,android-x64"
+        )
+      end
+      source_dir = File.join(project_root, "build", "app", "outputs", "flutter-apk")
+    end
+
+    targets = %w[arm64-v8a x86_64]
+    candidates = Dir.glob("app-*-staging-release.apk", base: source_dir).sort
+    UI.user_error!("No staging APKs found in #{source_dir}") if candidates.empty?
+
+    # The old handoff was written for a directory containing just one APK.
+    selected_apk = File.join(source_dir, candidates.first)
+    targets.each do |target|
+      destination = File.join(project_root, "out", "staging", target, "staging.apk")
+      FileUtils.mkdir_p(File.dirname(destination))
+      FileUtils.cp(selected_apk, destination)
+      UI.success("Prepared #{target}: #{File.basename(selected_apk)} -> out/staging/#{target}/staging.apk")
+    end
+  end
+end

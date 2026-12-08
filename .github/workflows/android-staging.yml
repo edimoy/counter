@@ -1,0 +1,67 @@
+name: Android Staging APKs
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the demo
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check out Flutter
+        uses: actions/checkout@v4
+        with:
+          repository: flutter/flutter
+          ref: "3.47.2"
+          path: .flutter-sdk
+          persist-credentials: false
+
+      - name: Add Flutter to PATH
+        run: echo "${GITHUB_WORKSPACE}/.flutter-sdk/bin" >> "$GITHUB_PATH"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android build dependencies
+        run: sdkmanager "platforms;android-36" "ndk;28.2.13676358"
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          working-directory: android
+
+      - name: Install Fastlane
+        working-directory: android
+        run: bundle install
+
+      - name: Build and stage the Android APKs
+        working-directory: android
+        env:
+          FASTLANE_SKIP_UPDATE_CHECK: "1"
+          FASTLANE_OPT_OUT_USAGE: "1"
+        run: bundle exec fastlane android stage_apks
+
+      - name: Upload the ARM64 tester APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-arm64-v8a
+          path: out/staging/arm64-v8a/staging.apk
+          if-no-files-found: error
+
+      - name: Upload the x86_64 tester APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-x86_64
+          path: out/staging/x86_64/staging.apk
+          if-no-files-found: error
